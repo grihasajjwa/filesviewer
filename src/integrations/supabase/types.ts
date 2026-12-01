@@ -23,6 +23,7 @@ export type Database = {
           id: string
           share_token: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -59,6 +60,7 @@ export type Database = {
           shared_with_user_id: string
           shared_with_username: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           file_id: string
@@ -108,6 +110,7 @@ export type Database = {
           url: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           bucket_name?: string
           created_at?: string
@@ -160,6 +163,7 @@ export type Database = {
           url: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -188,6 +192,7 @@ export type Database = {
           page_path: string
           visit_count: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -213,6 +218,7 @@ export type Database = {
           updated_at: string
           username: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string | null
@@ -238,6 +244,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
