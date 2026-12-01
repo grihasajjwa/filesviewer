@@ -704,7 +704,7 @@ const Admin = () => {
               </div>
               <Button
                 variant="outline"
-                size="icon"
+                size="sm"
                 aria-label={fileSortDirection === "desc" ? "Sort smallest files first" : "Sort largest files first"}
                 title={fileSortDirection === "desc" ? "Largest files first" : "Smallest files first"}
                 onClick={() => setFileSortDirection((direction) => direction === "desc" ? "asc" : "desc")}
@@ -712,6 +712,7 @@ const Admin = () => {
                 {fileSortDirection === "desc"
                   ? <ArrowDownWideNarrow className="w-4 h-4" />
                   : <ArrowUpWideNarrow className="w-4 h-4" />}
+                <span>{fileSortDirection === "desc" ? "Largest first" : "Smallest first"}</span>
               </Button>
               <span className="text-xs text-muted-foreground whitespace-nowrap">{visibleAllFiles.length} files</span>
             </div>
