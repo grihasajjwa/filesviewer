@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Database,
+  Eye,
   FileText,
   Folder,
   HardDrive,
@@ -39,6 +40,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { AdminPanel } from "@/components/AdminPanel";
 import { FilePreview } from "@/components/FilePreview";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -130,8 +138,9 @@ const Admin = () => {
   const [fileSearch, setFileSearch] = useState("");
   const [allFileSearch, setAllFileSearch] = useState("");
   const [fileSortDirection, setFileSortDirection] = useState<"asc" | "desc">("desc");
-  const [compressingFileId, setCompressingFileId] = useState<string | null>(null);
+  const [compressingFileIds, setCompressingFileIds] = useState<Set<string>>(() => new Set());
   const [pendingCompression, setPendingCompression] = useState<AdminFileRow | null>(null);
+  const [previewFile, setPreviewFile] = useState<AdminFileRow | null>(null);
   const [createUserForm, setCreateUserForm] = useState({
     email: "",
     password: "",
@@ -142,8 +151,8 @@ const Admin = () => {
   const [trashRows, setTrashRows] = useState<AdminFileRow[]>([]);
   const [viewMode, setViewMode] = useState<"users" | "allfiles" | "trash" | "duplicates">("users");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     const fileColumns =
       "id, user_id, name, type, size, url, thumbnail, drive_link, drive_folder_link, folder_name, created_at, deleted_at";
     const [profilesRes, filesRes, trashRes, sharesRes] = await Promise.all([
@@ -180,7 +189,7 @@ const Admin = () => {
     setRows((filesRes.data as AdminFileRow[]) ?? []);
     setTrashRows((trashRes.data as AdminFileRow[]) ?? []);
     setShares((sharesRes.data as AdminShareRow[]) ?? []);
-    setLoading(false);
+    if (showLoading) setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -195,12 +204,12 @@ const Admin = () => {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "files" },
-        () => load(),
+        () => load(false),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "file_user_shares" },
-        () => load(),
+        () => load(false),
       )
       .subscribe();
 
@@ -271,8 +280,8 @@ const Admin = () => {
   };
 
   const compressAndReplace = async (row: AdminFileRow) => {
-    if (compressingFileId) return;
-    setCompressingFileId(row.id);
+    if (compressingFileIds.has(row.id)) return;
+    setCompressingFileIds((current) => new Set(current).add(row.id));
     let uploadedPath: string | null = null;
     let bucketName = "files";
 
@@ -349,7 +358,6 @@ const Admin = () => {
       setRows((current) => current.map((file) => file.id === row.id
         ? { ...file, name: nextName, url: publicData.publicUrl, size: compressed.size }
         : file));
-      await load();
     } catch (error) {
       if (uploadedPath) {
         const { error: cleanupError } = await supabase.storage.from(bucketName).remove([uploadedPath]);
@@ -357,7 +365,11 @@ const Admin = () => {
       }
       toast.error(error instanceof Error ? error.message : "Could not compress and replace this file.");
     } finally {
-      setCompressingFileId(null);
+      setCompressingFileIds((current) => {
+        const next = new Set(current);
+        next.delete(row.id);
+        return next;
+      });
     }
   };
 
@@ -525,7 +537,7 @@ const Admin = () => {
               <span className="hidden sm:inline">Show delete icons</span>
               <span className="sm:hidden">Delete</span>
             </label>
-            <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <Button variant="outline" size="sm" onClick={() => load()} disabled={loading}>
               <RefreshCw className={`w-4 h-4 sm:mr-2 ${loading ? "animate-spin" : ""}`} />
               <span className="hidden sm:inline">Refresh</span>
             </Button>
@@ -740,15 +752,28 @@ const Admin = () => {
                       </div>
                     </div>
                     <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Preview ${row.name} before compression`}
+                      title="Preview original file"
+                      onClick={() => setPreviewFile(row)}
+                      className="shrink-0"
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button
                       variant="outline"
                       size="sm"
-                      disabled={!eligible || compressingFileId !== null}
+                      disabled={!eligible || compressingFileIds.has(row.id)}
+                      aria-label={compressingFileIds.has(row.id) ? `Compressing ${row.name}` : `Compress and replace ${row.name}`}
                       title={eligible ? "Compress with best available quality and replace the stored file" : "Only stored PDF, JPG, PNG, or WebP files can be compressed"}
                       onClick={() => setPendingCompression(row)}
                       className="shrink-0"
                     >
-                      <Shrink className="h-4 w-4 sm:mr-2" />
-                      <span className="hidden sm:inline">Compress & replace</span>
+                      {compressingFileIds.has(row.id)
+                        ? <Loader2 className="h-4 w-4 animate-spin sm:mr-2" />
+                        : <Shrink className="h-4 w-4 sm:mr-2" />}
+                      <span className="hidden sm:inline">{compressingFileIds.has(row.id) ? "Compressing…" : "Compress & replace"}</span>
                     </Button>
                   </div>
                 );
@@ -972,9 +997,13 @@ const Admin = () => {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={compressingFileId !== null}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel
+              disabled={pendingCompression !== null && compressingFileIds.has(pendingCompression.id)}
+            >
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
-              disabled={compressingFileId !== null || pendingCompression === null}
+              disabled={pendingCompression === null || compressingFileIds.has(pendingCompression.id)}
               onClick={(event) => {
                 event.preventDefault();
                 const row = pendingCompression;
@@ -982,13 +1011,33 @@ const Admin = () => {
                 if (row) void compressAndReplace(row);
               }}
             >
-              {compressingFileId
+              {pendingCompression !== null && compressingFileIds.has(pendingCompression.id)
                 ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Compressing…</>
                 : "Compress & replace"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <Dialog open={previewFile !== null} onOpenChange={(open) => !open && setPreviewFile(null)}>
+        <DialogContent className="flex h-[90vh] max-h-[900px] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-3 p-3 sm:p-5">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="truncate pr-8">{previewFile?.name ?? "File preview"}</DialogTitle>
+            <DialogDescription className="sr-only">
+              Original file preview before compression.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <ErrorBoundary resetKey={previewFile?.id ?? "none"}>
+              <FilePreview
+                key={previewFile?.id ?? "none"}
+                file={previewFile ? toFileItem(previewFile) : null}
+                isAdmin
+                isLoading={false}
+              />
+            </ErrorBoundary>
+          </div>
+        </DialogContent>
+      </Dialog>
       {deleteDialog}
     </div>
   );

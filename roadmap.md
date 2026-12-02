@@ -5,5 +5,6 @@
 - [x] Add admin Trash: deletes are restorable soft deletes; Trash tab restores or permanently deletes.
 - [x] Add Duplicates tab grouping same name+size files across all users with wasted-space totals.
 - [x] Add an admin-only All files tab for active files with filename/username keyword search, largest/smallest size sorting, and confirmed quality-focused compression replacement; preserve the original until the replacement saves.
+- [x] Improve All files compression feedback with per-file progress and add a preview before replacement.
 - [ ] Verify uploads on a physical phone inside signed-in user/admin folders — blocked by external unmanaged authentication and no physical device access.
 - [ ] Verify Trash and Duplicates tabs with a signed-in admin session — blocked by external unmanaged authentication.
