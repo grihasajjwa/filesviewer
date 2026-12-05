@@ -3,7 +3,13 @@ import { Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { bytesToKb, clampTargetKb, downloadResized } from "@/lib/resizeDownload";
+import {
+  bytesToKb,
+  clampTargetKb,
+  deliverPreparedFile,
+  prepareResizedDownload,
+  type PreparedFileDownload,
+} from "@/lib/resizeDownload";
 import type { FileItem } from "./FileManager";
 
 interface ResizeDownloadProps {
@@ -19,8 +25,13 @@ export const ResizeDownload = ({ file, kind }: ResizeDownloadProps) => {
   const originalKb = file.size > 0 ? bytesToKb(file.size) : null;
   const [kb, setKb] = useState(originalKb ? String(originalKb) : "");
   const [busy, setBusy] = useState(false);
+  const [busyMessage, setBusyMessage] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
+  const [preparedDownload, setPreparedDownload] = useState<PreparedFileDownload | null>(null);
 
   const parsed = Number(kb);
+  const requestedKb = Number.isFinite(parsed) && parsed > 0 ? clampTargetKb(parsed) : null;
+  const isPrepared = preparedDownload !== null && preparedDownload.targetKb === requestedKb;
   const isOriginal =
     originalKb !== null && (!Number.isFinite(parsed) || clampTargetKb(parsed) >= originalKb);
 
@@ -34,19 +45,36 @@ export const ResizeDownload = ({ file, kind }: ResizeDownloadProps) => {
     setBusy(true);
     const used = clampTargetKb(target);
     try {
-      const savedBytes = await downloadResized(file.url, file.name, used, kind);
-      const savedKb = bytesToKb(savedBytes);
-      if (originalKb !== null && used >= originalKb) {
-        toast.success("Downloaded original file");
-      } else {
+      if (isPrepared && preparedDownload) {
+        setBusyMessage("Starting download…");
+        const result = await deliverPreparedFile(preparedDownload.blob, preparedDownload.filename);
+        if (result === "cancelled") {
+          setStatusMessage("Download canceled. Tap Download now to try again.");
+          return;
+        }
         toast.success(
-          `Downloaded at about ${savedKb} KB${
-            originalKb !== null && savedKb > used ? ` (target was ${used} KB)` : ""
-          }`,
+          result === "shared"
+            ? "File opened in the share sheet"
+            : `Downloaded ${bytesToKb(preparedDownload.sizeBytes)} KB`,
         );
+      } else {
+        setPreparedDownload(null);
+        setBusyMessage("Preparing file…");
+        const prepared = await prepareResizedDownload(
+          file.url,
+          file.name,
+          used,
+          kind,
+          setBusyMessage,
+        );
+        setPreparedDownload(prepared);
+        setStatusMessage(`Ready · ${bytesToKb(prepared.sizeBytes)} KB. Tap Download now.`);
+        toast.success("File ready. Tap Download now to save it.");
       }
     } catch (error) {
       console.error("Resize download failed:", error);
+      setPreparedDownload(null);
+      setStatusMessage("");
       toast.error(
         error instanceof Error && error.message
           ? error.message
@@ -54,6 +82,7 @@ export const ResizeDownload = ({ file, kind }: ResizeDownloadProps) => {
       );
     } finally {
       setBusy(false);
+      setBusyMessage("");
     }
   };
 
@@ -65,23 +94,36 @@ export const ResizeDownload = ({ file, kind }: ResizeDownloadProps) => {
         inputMode="numeric"
         min={1}
         value={kb}
-        onChange={(e) => setKb(e.target.value)}
+        onChange={(e) => {
+          setKb(e.target.value);
+          setPreparedDownload(null);
+          setStatusMessage("");
+        }}
         aria-label="Download size in KB"
         placeholder={originalKb ? String(originalKb) : "e.g. 500"}
         className="w-20 h-7 text-xs"
       />
       <span className="text-xs text-muted-foreground">KB</span>
-      <Button size="sm" variant="secondary" onClick={handleDownload} disabled={busy} className="text-xs h-7 px-2 sm:h-8 sm:px-3">
+      <Button size="sm" variant="secondary" onClick={handleDownload} disabled={busy} className="text-xs h-7 px-2 sm:h-8 sm:px-3 whitespace-nowrap">
         {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-        <span className="hidden xs:inline">{busy ? "Preparing..." : "Download"}</span>
+        <span>{busy ? busyMessage || "Preparing…" : isPrepared ? "Download now" : "Prepare download"}</span>
       </Button>
-      <span className="text-xs text-muted-foreground">
+      <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
+        {busyMessage || statusMessage || (originalKb !== null
+          ? isOriginal
+            ? `Original size (${originalKb} KB)`
+            : `Resized copy (original: ${originalKb} KB)`
+          : "Enter a size in KB")}
+      </span>
+      {!busy && !statusMessage && (
+        <span className="sr-only">
         {originalKb !== null
           ? isOriginal
             ? `Original size (${originalKb} KB)`
             : `Resized copy (original: ${originalKb} KB)`
           : "Enter a size in KB"}
-      </span>
+        </span>
+      )}
     </div>
   );
 };

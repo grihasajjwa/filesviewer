@@ -7,7 +7,9 @@ import {
   bytesToKb,
   clampTargetKb,
   estimateQualityForTarget,
+  pickBestByteSizeIndex,
   pickBestSizeIndex,
+  refinePdfRenderSettings,
   refineScaleForTarget,
   withSizeSuffix,
 } from "../src/lib/resizeDownload";
@@ -63,6 +65,31 @@ describe("pickBestSizeIndex", () => {
 
   test("an exact fit wins", () => {
     expect(pickBestSizeIndex([900, 500, 300], 500)).toBe(1);
+  });
+});
+
+describe("pickBestByteSizeIndex", () => {
+  test("chooses the largest candidate within the exact byte target", () => {
+    expect(pickBestByteSizeIndex([700_000, 511_500, 300_000], 500)).toBe(1);
+  });
+
+  test("uses the smallest candidate when none can fit", () => {
+    expect(pickBestByteSizeIndex([700_000, 650_000], 500)).toBe(1);
+  });
+});
+
+describe("refinePdfRenderSettings", () => {
+  test("reduces PDF quality before page resolution when quality can still fit", () => {
+    const next = refinePdfRenderSettings(1.33, PDF_QUALITY_HIGH, 650_000, 500);
+    expect(next.scale).toBe(1.33);
+    expect(next.quality).toBeLessThan(PDF_QUALITY_HIGH);
+    expect(next.quality).toBeGreaterThanOrEqual(PDF_QUALITY_FLOOR);
+  });
+
+  test("reduces page resolution when the quality floor cannot meet the target", () => {
+    const next = refinePdfRenderSettings(1.33, PDF_QUALITY_FLOOR, 781_944, 500);
+    expect(next.scale).toBeLessThan(1.33);
+    expect(next.quality).toBe(PDF_QUALITY_FLOOR);
   });
 });
 

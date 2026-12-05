@@ -29,6 +29,9 @@ export const PDF_READABLE_SCALE = 1.33;
 export const PDF_QUALITY_HIGH = 0.85;
 export const PDF_QUALITY_FLOOR = 0.4;
 export const PDF_MIN_SCALE = 0.5;
+export const PDF_MAX_RENDER_PASSES = 3;
+
+export type ResizeProgress = (message: string) => void;
 
 /**
  * Next scale after a sizing attempt. Over target → shrink by the measured
@@ -73,6 +76,55 @@ export const pickBestSizeIndex = (sizesKb: number[], targetKb: number): number =
   return best >= 0 ? best : smallest;
 };
 
+/** Pick the largest byte-sized candidate that fits the requested KB exactly. */
+export const pickBestByteSizeIndex = (sizesBytes: number[], targetKb: number): number => {
+  if (sizesBytes.length === 0) return -1;
+  const targetBytes = clampTargetKb(targetKb) * 1024;
+  let best = -1;
+  let bestSize = -1;
+  let smallest = 0;
+  sizesBytes.forEach((size, index) => {
+    if (size <= targetBytes && size > bestSize) {
+      best = index;
+      bestSize = size;
+    }
+    if (size < sizesBytes[smallest]) smallest = index;
+  });
+  return best >= 0 ? best : smallest;
+};
+
+export interface PdfRenderSettings {
+  scale: number;
+  quality: number;
+}
+
+/** Adjust PDF render quality first, then page resolution, using the measured output size. */
+export const refinePdfRenderSettings = (
+  scale: number,
+  quality: number,
+  outputBytes: number,
+  targetKb: number,
+): PdfRenderSettings => {
+  if (outputBytes <= 0 || targetKb <= 0) return { scale, quality };
+  const targetBytes = clampTargetKb(targetKb) * 1024 * 0.92;
+  const ratio = targetBytes / outputBytes;
+  const nextQuality = quality * Math.pow(ratio, 2 / 3);
+
+  if (nextQuality < PDF_QUALITY_FLOOR) {
+    return {
+      scale: Math.max(PDF_MIN_SCALE, scale * Math.sqrt(ratio)),
+      quality: PDF_QUALITY_FLOOR,
+    };
+  }
+  if (nextQuality > PDF_QUALITY_HIGH) {
+    return {
+      scale: Math.min(MAX_SCALE, scale * Math.sqrt(ratio)),
+      quality: PDF_QUALITY_HIGH,
+    };
+  }
+  return { scale, quality: nextQuality };
+};
+
 const fetchBlob = async (url: string): Promise<Blob> => {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Could not load the file (status ${res.status}).`);
@@ -92,6 +144,8 @@ export const downloadOriginal = async (url: string, filename: string): Promise<v
 
 const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> =>
   new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+
+const yieldToBrowser = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Rasterize the bitmap at `scale` onto a canvas (white backdrop for JPEG). */
 const drawScaled = (bitmap: ImageBitmap, scale: number, flatten: boolean): HTMLCanvasElement | null => {
@@ -116,46 +170,55 @@ const drawScaled = (bitmap: ImageBitmap, scale: number, flatten: boolean): HTMLC
  * PNGs that fit keep their native format (transparency preserved); PNGs that
  * cannot reach the target are flattened to JPEG (white background).
  */
-export const resizeImageBlob = async (blob: Blob, targetKb: number): Promise<Blob> => {
+export const resizeImageBlob = async (
+  blob: Blob,
+  targetKb: number,
+  onProgress?: ResizeProgress,
+): Promise<Blob> => {
   const target = clampTargetKb(targetKb);
   const bitmap = await createImageBitmap(blob);
   const isPngSource = blob.type === "image/png" || blob.type === "image/gif";
   const candidates: { size: number; blob: Blob }[] = [];
   let scale = 1;
 
-  for (let round = 0; round < 4; round++) {
-    if (isPngSource) {
-      const canvas = drawScaled(bitmap, scale, false);
-      const png = canvas ? await toBlob(canvas, "image/png") : null;
-      if (png) {
-        candidates.push({ size: png.size, blob: png });
-        if (bytesToKb(png.size) <= target) break;
+  try {
+    for (let round = 0; round < 4; round++) {
+      onProgress?.(`Optimizing image · pass ${round + 1} of 4`);
+      await yieldToBrowser();
+      if (isPngSource) {
+        const canvas = drawScaled(bitmap, scale, false);
+        const png = canvas ? await toBlob(canvas, "image/png") : null;
+        if (png) {
+          candidates.push({ size: png.size, blob: png });
+          if (png.size <= target * 1024) break;
+        }
       }
-    }
-    let fit = false;
-    let lo = MIN_JPEG_QUALITY;
-    let hi = MAX_JPEG_QUALITY;
-    for (let step = 0; step < 7; step++) {
-      const quality = step === 0 ? hi : (lo + hi) / 2;
-      const canvas = drawScaled(bitmap, scale, true);
-      const jpeg = canvas ? await toBlob(canvas, "image/jpeg", quality) : null;
-      if (!jpeg) continue;
-      candidates.push({ size: jpeg.size, blob: jpeg });
-      if (bytesToKb(jpeg.size) <= target) {
-        fit = true;
-        lo = quality;
-      } else {
-        hi = quality;
+      let fit = false;
+      let lo = MIN_JPEG_QUALITY;
+      let hi = MAX_JPEG_QUALITY;
+      const jpegCanvas = drawScaled(bitmap, scale, true);
+      for (let step = 0; step < 7; step++) {
+        const quality = step === 0 ? hi : (lo + hi) / 2;
+        const jpeg = jpegCanvas ? await toBlob(jpegCanvas, "image/jpeg", quality) : null;
+        if (!jpeg) continue;
+        candidates.push({ size: jpeg.size, blob: jpeg });
+        if (jpeg.size <= target * 1024) {
+          fit = true;
+          lo = quality;
+        } else {
+          hi = quality;
+        }
+        if (hi - lo <= 0.04) break;
       }
-      if (hi - lo <= 0.04) break;
+      if (fit) break;
+      scale *= 0.7;
+      if (scale < 0.05) break;
     }
-    if (fit) break;
-    scale *= 0.7;
-    if (scale < 0.05) break;
+  } finally {
+    bitmap.close();
   }
-  bitmap.close();
 
-  const sizes = candidates.map((c) => bytesToKb(c.size));
+  const sizes = candidates.map((candidate) => candidate.size / 1024);
   const best = candidates[pickBestSizeIndex(sizes, target)];
   if (!best) throw new Error("Could not resize the image.");
   return best.blob;
@@ -209,6 +272,7 @@ const renderPdfToJpegPdf = async (
   doc: import("pdfjs-dist").PDFDocumentProxy,
   scale: number,
   quality: number,
+  onProgress?: ResizeProgress,
 ): Promise<Blob> => {
   const { PDFDocument } = await import("pdf-lib");
   const out = await PDFDocument.create();
@@ -218,6 +282,8 @@ const renderPdfToJpegPdf = async (
     const img = await out.embedJpg(new Uint8Array(await jpeg.arrayBuffer()));
     const pdfPage = out.addPage([viewport.width, viewport.height]);
     pdfPage.drawImage(img, { x: 0, y: 0, width: viewport.width, height: viewport.height });
+    onProgress?.(`Rendering PDF page ${i} of ${doc.numPages}`);
+    await yieldToBrowser();
   }
   const saved = await out.save();
   return new Blob([saved as BlobPart], { type: "application/pdf" });
@@ -230,7 +296,11 @@ const renderPdfToJpegPdf = async (
  * even the lowest quality cannot fit. A one-page probe measures the real
  * bytes-per-pixel so the first full render starts close to the target.
  */
-const rasterizePdfToTarget = async (bytes: Uint8Array, targetKb: number): Promise<Blob | null> => {
+const rasterizePdfToTarget = async (
+  bytes: Uint8Array,
+  targetKb: number,
+  onProgress?: ResizeProgress,
+): Promise<Blob | null> => {
   await configurePdfWorker();
   const pdfjs = await import("pdfjs-dist");
   // Copy the bytes: the PDF worker takes ownership of the buffer it is given.
@@ -238,6 +308,7 @@ const rasterizePdfToTarget = async (bytes: Uint8Array, targetKb: number): Promis
   const doc = await task.promise;
   try {
     // Probe the first page at the readable setting to learn bytes-per-pixel.
+    onProgress?.("Measuring PDF pages…");
     const probePage = await doc.getPage(1);
     const probe = await renderPageToJpeg(probePage, PDF_READABLE_SCALE, PDF_QUALITY_HIGH);
     const probePixels = probe.viewport.width * probe.viewport.height;
@@ -262,31 +333,23 @@ const rasterizePdfToTarget = async (bytes: Uint8Array, targetKb: number): Promis
 
     let quality = estimateQualityForTarget(estimateKb(scale, PDF_QUALITY_HIGH), targetKb);
     const candidates: { size: number; blob: Blob }[] = [];
-    for (let i = 0; i < 4; i++) {
-      const out = await renderPdfToJpegPdf(doc, scale, quality);
-      const outKb = bytesToKb(out.size);
+    let settings = { scale, quality };
+    for (let i = 0; i < PDF_MAX_RENDER_PASSES; i++) {
+      onProgress?.(`Compressing PDF · pass ${i + 1} of ${PDF_MAX_RENDER_PASSES}`);
+      const out = await renderPdfToJpegPdf(
+        doc,
+        settings.scale,
+        settings.quality,
+        (message) => onProgress?.(`Pass ${i + 1}/${PDF_MAX_RENDER_PASSES} · ${message}`),
+      );
       candidates.push({ size: out.size, blob: out });
-      if (outKb <= targetKb && outKb >= targetKb * 0.8) break; // landed on target
-      if (outKb <= targetKb) {
-        // Room left in the budget: trade it back for sharper quality.
-        const next = Math.min(PDF_QUALITY_HIGH, quality * 1.2);
-        if (next === quality) break;
-        quality = next;
-      } else {
-        const next = Math.max(PDF_QUALITY_FLOOR, quality * 0.8);
-        if (next < quality) {
-          quality = next;
-        } else {
-          // Quality is floored: reducing the DPI is the last resort.
-          const nextScale = Math.max(PDF_MIN_SCALE, refineScaleForTarget(scale, outKb, targetKb));
-          if (nextScale >= scale) break;
-          scale = nextScale;
-          quality = 0.6;
-        }
-      }
+      if (out.size <= targetKb * 1024 && out.size >= targetKb * 1024 * 0.85) break;
+      const next = refinePdfRenderSettings(settings.scale, settings.quality, out.size, targetKb);
+      if (next.scale === settings.scale && next.quality === settings.quality) break;
+      settings = next;
     }
-    const sizes = candidates.map((c) => bytesToKb(c.size));
-    return candidates[pickBestSizeIndex(sizes, targetKb)].blob;
+    const bestIndex = pickBestByteSizeIndex(candidates.map((candidate) => candidate.size), targetKb);
+    return candidates[bestIndex]?.blob ?? null;
   } finally {
     await task.destroy();
   }
@@ -297,27 +360,117 @@ const rasterizePdfToTarget = async (bytes: Uint8Array, targetKb: number): Promis
  * way to genuinely shrink a PDF; the vector scaler is the fallback and can only
  * scale pages down, not compress the underlying content.
  */
-export const resizePdfBlob = async (bytes: Uint8Array, targetKb: number): Promise<Blob> => {
+export const resizePdfBlob = async (
+  bytes: Uint8Array,
+  targetKb: number,
+  onProgress?: ResizeProgress,
+): Promise<Blob> => {
   const target = clampTargetKb(targetKb);
+  const targetBytes = target * 1024;
+  let rasterized: Blob | null = null;
   try {
-    const rasterized = await rasterizePdfToTarget(bytes, target);
-    if (rasterized) return rasterized;
+    rasterized = await rasterizePdfToTarget(bytes, target, onProgress);
   } catch (error) {
     console.warn("PDF rasterization failed, falling back to vector scaling:", error);
   }
+  if (rasterized) {
+    if (rasterized.size <= targetBytes) return rasterized;
+    throw new Error(`Could not reduce this PDF to ${target} KB while keeping it readable. Try a larger target.`);
+  }
+
+  onProgress?.("Trying a second PDF compression method…");
   let scale = Math.min(1, Math.sqrt(target / bytesToKb(bytes.byteLength)));
-  let best: Blob | null = null;
+  const candidates: Blob[] = [];
   for (let i = 0; i < 3; i++) {
     const out = await scalePdfBlob(bytes, scale);
-    if (!best || out.size < best.size) best = out;
+    candidates.push(out);
     const outKb = bytesToKb(out.size);
-    if (outKb <= target) break;
+    if (out.size <= targetBytes) break;
     const next = refineScaleForTarget(scale, outKb, target);
     if (next >= scale) break;
     scale = next;
   }
+  const bestIndex = pickBestByteSizeIndex(candidates.map((candidate) => candidate.size), target);
+  const best = candidates[bestIndex] ?? null;
   if (!best) throw new Error("Could not resize the PDF.");
+  if (best.size > targetBytes) {
+    throw new Error(`Could not reduce this PDF to ${target} KB. Try a larger target.`);
+  }
   return best;
+};
+
+export interface PreparedFileDownload {
+  blob: Blob;
+  filename: string;
+  sizeBytes: number;
+  targetKb: number;
+}
+
+/** Prepare a download without saving it yet, so the final save can use a fresh user action. */
+export const prepareResizedDownload = async (
+  url: string,
+  filename: string,
+  targetKb: number,
+  kind: "image" | "pdf",
+  onProgress?: ResizeProgress,
+): Promise<PreparedFileDownload> => {
+  const target = clampTargetKb(targetKb);
+  const targetBytes = target * 1024;
+  onProgress?.("Loading original file…");
+  const blob = await fetchBlob(url);
+  if (targetBytes >= blob.size) {
+    return { blob, filename, sizeBytes: blob.size, targetKb: target };
+  }
+
+  onProgress?.(kind === "pdf" ? "Preparing PDF…" : "Preparing image…");
+  const resized =
+    kind === "pdf"
+      ? await resizePdfBlob(new Uint8Array(await blob.arrayBuffer()), target, onProgress)
+      : await resizeImageBlob(blob, target, onProgress);
+  if (resized.size > targetBytes) {
+    throw new Error(`Could not create a file at or below ${target} KB. Try a larger target.`);
+  }
+  if (resized.size >= blob.size) {
+    throw new Error("The requested size could not be reached without making the file larger.");
+  }
+  return {
+    blob: resized,
+    filename: withSizeSuffix(filename, bytesToKb(resized.size)),
+    sizeBytes: resized.size,
+    targetKb: target,
+  };
+};
+
+/** Start a same-origin download from a prepared Blob. */
+export const downloadBlob = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+};
+
+/** Use the native share sheet on supported phones; otherwise download the prepared Blob. */
+export const deliverPreparedFile = async (
+  blob: Blob,
+  filename: string,
+): Promise<"downloaded" | "shared" | "cancelled"> => {
+  const file = new File([blob], filename, { type: blob.type });
+  const isTouchDevice = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  if (isTouchDevice && navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+    }
+  }
+  downloadBlob(blob, filename);
+  return "downloaded";
 };
 
 /**
@@ -331,20 +484,9 @@ export const downloadResized = async (
   filename: string,
   targetKb: number,
   kind: "image" | "pdf",
+  onProgress?: ResizeProgress,
 ): Promise<number> => {
-  const blob = await fetchBlob(url);
-  const saveOriginal = (): number => {
-    saveAs(blob, filename);
-    return blob.size;
-  };
-  if (clampTargetKb(targetKb) >= bytesToKb(blob.size)) return saveOriginal();
-
-  const resized =
-    kind === "pdf"
-      ? await resizePdfBlob(new Uint8Array(await blob.arrayBuffer()), targetKb)
-      : await resizeImageBlob(blob, targetKb);
-  if (resized.size >= blob.size) return saveOriginal();
-
-  saveAs(resized, withSizeSuffix(filename, bytesToKb(resized.size)));
-  return resized.size;
+  const prepared = await prepareResizedDownload(url, filename, targetKb, kind, onProgress);
+  saveAs(prepared.blob, prepared.filename);
+  return prepared.sizeBytes;
 };

@@ -6,5 +6,7 @@
 - [x] Add Duplicates tab grouping same name+size files across all users with wasted-space totals.
 - [x] Add an admin-only All files tab for active files with filename/username keyword search, largest/smallest size sorting, and confirmed quality-focused compression replacement; preserve the original until the replacement saves.
 - [x] Improve All files compression feedback with per-file progress and add a preview before replacement.
+- [x] Fix PDF size targeting so downloads and replacements do not silently use oversized output; show per-page progress and optimize with measured output sizes.
+- [x] Prepare resized downloads first, then save them from an explicit final action for reliable mobile downloads.
 - [ ] Verify uploads on a physical phone inside signed-in user/admin folders — blocked by external unmanaged authentication and no physical device access.
 - [ ] Verify Trash and Duplicates tabs with a signed-in admin session — blocked by external unmanaged authentication.

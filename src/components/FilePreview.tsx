@@ -457,7 +457,7 @@ export const FilePreview = ({ file, onDelete, isAdmin, isLoading = false }: File
                   />
                 )}
               </PreviewToolbar>
-              <ResizeDownload file={file} kind="pdf" />
+              <ResizeDownload key={file.id} file={file} kind="pdf" />
               <div className="flex-1 bg-muted/10 overflow-auto">
                 <iframe
                   src={file.url}
@@ -489,7 +489,7 @@ export const FilePreview = ({ file, onDelete, isAdmin, isLoading = false }: File
                   />
                 )}
               </PreviewToolbar>
-              <ResizeDownload file={file} kind="image" />
+              <ResizeDownload key={file.id} file={file} kind="image" />
               <div className="flex-1 bg-muted/10 p-2 sm:p-4 overflow-auto">
                 <div className="h-full flex items-center justify-center">
                   <img

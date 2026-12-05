@@ -139,6 +139,7 @@ const Admin = () => {
   const [allFileSearch, setAllFileSearch] = useState("");
   const [fileSortDirection, setFileSortDirection] = useState<"asc" | "desc">("desc");
   const [compressingFileIds, setCompressingFileIds] = useState<Set<string>>(() => new Set());
+  const [compressionMessages, setCompressionMessages] = useState<Map<string, string>>(() => new Map());
   const [pendingCompression, setPendingCompression] = useState<AdminFileRow | null>(null);
   const [previewFile, setPreviewFile] = useState<AdminFileRow | null>(null);
   const [createUserForm, setCreateUserForm] = useState({
@@ -274,18 +275,26 @@ const Admin = () => {
 
   const canCompressFile = (row: AdminFileRow) => {
     const extension = getFileExtension(row.name);
-    return row.type === "pdf"
-      ? extension === "pdf"
-      : row.type === "image" && ["jpg", "jpeg", "png", "webp"].includes(extension);
+    return extension === "pdf" || ["jpg", "jpeg", "png", "webp"].includes(extension);
+  };
+
+  const updateCompressionMessage = (fileId: string, message: string) => {
+    setCompressionMessages((current) => new Map(current).set(fileId, message));
   };
 
   const compressAndReplace = async (row: AdminFileRow) => {
     if (compressingFileIds.has(row.id)) return;
     setCompressingFileIds((current) => new Set(current).add(row.id));
+    updateCompressionMessage(row.id, "Loading original file…");
     let uploadedPath: string | null = null;
     let bucketName = "files";
 
     try {
+      const extension = getFileExtension(row.name);
+      const isPdf = extension === "pdf";
+      const isImage = ["jpg", "jpeg", "png", "webp"].includes(extension);
+      if (!isPdf && !isImage) throw new Error("Only PDF, JPG, PNG, and WebP files can be compressed.");
+
       const { data: metadata, error: metadataError } = await supabase
         .from("files")
         .select("file_path, bucket_name")
@@ -303,13 +312,16 @@ const Admin = () => {
       if (downloadError || !original) throw downloadError ?? new Error("Could not load the original file.");
 
       const targetKb = Math.max(1, Math.floor(bytesToKb(original.size) * 0.85));
-      const compressed = row.type === "pdf"
-        ? await resizePdfBlob(new Uint8Array(await original.arrayBuffer()), targetKb)
-        : await resizeImageBlob(original, targetKb);
+      updateCompressionMessage(row.id, "Compressing file…");
+      const onProgress = (message: string) => updateCompressionMessage(row.id, message);
+      const compressed = isPdf
+        ? await resizePdfBlob(new Uint8Array(await original.arrayBuffer()), targetKb, onProgress)
+        : await resizeImageBlob(original, targetKb, onProgress);
       if (!canReplaceWithCompressedSize(original.size, compressed.size)) {
         throw new Error("This file cannot be made smaller without reducing quality further.");
       }
 
+      updateCompressionMessage(row.id, "Saving compressed copy…");
       const extensionForMime: Record<string, string> = {
         "application/pdf": ".pdf",
         "image/jpeg": ".jpg",
@@ -340,7 +352,7 @@ const Admin = () => {
           url: publicData.publicUrl,
           size: compressed.size,
           name: nextName,
-          ...(row.type === "image" ? { thumbnail: publicData.publicUrl } : {}),
+          ...(isImage ? { thumbnail: publicData.publicUrl } : {}),
         })
         .eq("id", row.id)
         .select("id")
@@ -356,7 +368,7 @@ const Admin = () => {
         toast.success(`${nextName} compressed and replaced (${formatFileSize(compressed.size)}).`);
       }
       setRows((current) => current.map((file) => file.id === row.id
-        ? { ...file, name: nextName, url: publicData.publicUrl, size: compressed.size }
+        ? { ...file, name: nextName, url: publicData.publicUrl, size: compressed.size, thumbnail: isImage ? publicData.publicUrl : file.thumbnail }
         : file));
     } catch (error) {
       if (uploadedPath) {
@@ -367,6 +379,11 @@ const Admin = () => {
     } finally {
       setCompressingFileIds((current) => {
         const next = new Set(current);
+        next.delete(row.id);
+        return next;
+      });
+      setCompressionMessages((current) => {
+        const next = new Map(current);
         next.delete(row.id);
         return next;
       });
@@ -749,6 +766,11 @@ const Admin = () => {
                         <p className="truncate text-xs text-muted-foreground">
                           {ownerNameById.get(row.user_id) ?? "user"} · {formatFileSize(Number(row.size) || 0)} · {new Date(row.created_at).toLocaleDateString()}
                         </p>
+                        {compressingFileIds.has(row.id) && (
+                          <p className="mt-1 truncate text-xs text-muted-foreground" role="status" aria-live="polite">
+                            {compressionMessages.get(row.id) ?? "Preparing…"}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <Button
