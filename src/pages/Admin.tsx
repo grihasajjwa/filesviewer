@@ -13,6 +13,7 @@ import {
   Folder,
   HardDrive,
   Image as ImageIcon,
+  KeyRound,
   Loader2,
   RefreshCw,
   Search,
@@ -44,6 +45,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -148,6 +150,10 @@ const Admin = () => {
     displayName: "",
   });
   const [creatingUser, setCreatingUser] = useState(false);
+  const [passwordResetProfile, setPasswordResetProfile] = useState<Profile | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [resettingUserPassword, setResettingUserPassword] = useState(false);
   const { confirmDelete, dialog: deleteDialog } = useConfirmDelete({ allowSkip: true });
   const [trashRows, setTrashRows] = useState<AdminFileRow[]>([]);
   const [viewMode, setViewMode] = useState<"users" | "allfiles" | "trash" | "duplicates">("users");
@@ -502,6 +508,55 @@ const Admin = () => {
     }
   };
 
+  const closePasswordReset = () => {
+    if (resettingUserPassword) return;
+    setPasswordResetProfile(null);
+    setNewPassword("");
+    setConfirmNewPassword("");
+  };
+
+  const handleResetUserPassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const profile = passwordResetProfile;
+    if (!profile) return;
+    if (newPassword.length < 6) {
+      toast.error("Password must be at least 6 characters.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      toast.error("The passwords do not match.");
+      return;
+    }
+
+    setResettingUserPassword(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("admin-reset-user-password", {
+        body: { user_id: profile.id, password: newPassword },
+      });
+      if (error) {
+        let message = error.message || "Unable to reset this user's password.";
+        const context = (error as Error & { context?: Response }).context;
+        if (context instanceof Response) {
+          const body = await context.clone().json().catch(() => null);
+          if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+            message = body.error;
+          }
+        }
+        throw new Error(message);
+      }
+      if (data?.error) throw new Error(String(data.error));
+
+      toast.success(`Password updated for ${profileLabel(profile)}.`);
+      setPasswordResetProfile(null);
+      setNewPassword("");
+      setConfirmNewPassword("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to reset this user's password.");
+    } finally {
+      setResettingUserPassword(false);
+    }
+  };
+
   if (roleLoading) {
     return (
       <div className="min-h-screen bg-gradient-surface p-4 sm:p-6 space-y-4">
@@ -678,36 +733,49 @@ const Admin = () => {
                 {visibleProfiles.map((profile) => {
                   const stat = stats.get(profile.id) ?? { count: 0, bytes: 0 };
                   return (
-                    <button
-                      key={profile.id}
-                      onClick={() => {
-                        setOpenUserId(profile.id);
-                        setSelectedFile(null);
-                        setFileSearch("");
-                      }}
-                      className="text-left"
-                    >
-                      <Card className="p-4 hover:shadow-md transition-shadow h-full">
-                        <div className="flex items-start gap-3">
-                          <div className="w-10 h-10 rounded-lg bg-gradient-primary flex items-center justify-center shrink-0">
-                            <Folder className="w-5 h-5 text-primary-foreground" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="font-medium text-foreground truncate">
-                              {profile.username || profile.display_name || "user"}
-                            </p>
-                            <p className="text-xs text-muted-foreground truncate">
-                              {profile.email}
-                            </p>
-                            <div className="flex items-center gap-2 mt-2 flex-wrap">
-                              <Badge variant="secondary">{stat.count} files</Badge>
-                              <Badge variant="outline">{megabytes(stat.bytes)}</Badge>
+                    <Card key={profile.id} className="p-3 hover:shadow-md transition-shadow">
+                      <div className="flex items-start gap-2">
+                        <Button
+                          variant="ghost"
+                          className="h-auto min-w-0 flex-1 justify-start px-1 py-1 text-left"
+                          onClick={() => {
+                            setOpenUserId(profile.id);
+                            setSelectedFile(null);
+                            setFileSearch("");
+                          }}
+                        >
+                          <div className="flex w-full min-w-0 items-start gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-primary">
+                              <Folder className="h-5 w-5 text-primary-foreground" />
                             </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-foreground">
+                                {profile.username || profile.display_name || "user"}
+                              </p>
+                              <p className="truncate text-xs text-muted-foreground">{profile.email}</p>
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <Badge variant="secondary">{stat.count} files</Badge>
+                                <Badge variant="outline">{megabytes(stat.bytes)}</Badge>
+                              </div>
+                            </div>
+                            <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
                           </div>
-                          <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
-                        </div>
-                      </Card>
-                    </button>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          aria-label={`Reset password for ${profile.username || profile.display_name || profile.email || "user"}`}
+                          title="Reset password"
+                          onClick={() => {
+                            setPasswordResetProfile(profile);
+                            setNewPassword("");
+                            setConfirmNewPassword("");
+                          }}
+                        >
+                          <KeyRound className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </Card>
                   );
                 })}
                 {visibleProfiles.length === 0 && (
@@ -1040,6 +1108,53 @@ const Admin = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <Dialog
+        open={passwordResetProfile !== null}
+        onOpenChange={(open) => !open && closePasswordReset()}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Reset password</DialogTitle>
+            <DialogDescription>
+              Set a new sign-in password for {passwordResetProfile?.username || passwordResetProfile?.display_name || passwordResetProfile?.email || "this user"}. Share it with them securely.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleResetUserPassword} className="space-y-4">
+            <div className="space-y-2">
+              <label htmlFor="admin-new-password" className="text-sm font-medium">New password</label>
+              <Input
+                id="admin-new-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={6}
+                required
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="admin-confirm-new-password" className="text-sm font-medium">Confirm new password</label>
+              <Input
+                id="admin-confirm-new-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={6}
+                required
+                value={confirmNewPassword}
+                onChange={(event) => setConfirmNewPassword(event.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closePasswordReset} disabled={resettingUserPassword}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={resettingUserPassword || !newPassword || !confirmNewPassword}>
+                {resettingUserPassword ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Updating…</> : "Update password"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <Dialog open={previewFile !== null} onOpenChange={(open) => !open && setPreviewFile(null)}>
         <DialogContent className="flex h-[90vh] max-h-[900px] w-[calc(100vw-1rem)] max-w-5xl flex-col gap-3 p-3 sm:p-5">
           <DialogHeader className="shrink-0">

@@ -8,5 +8,6 @@
 - [x] Improve All files compression feedback with per-file progress and add a preview before replacement.
 - [x] Fix PDF size targeting so downloads and replacements do not silently use oversized output; show per-page progress and optimize with measured output sizes.
 - [x] Prepare resized downloads first, then save them from an explicit final action for reliable mobile downloads.
+- [x] Add an admin-only password reset action on each user card, with server-side admin authorization and password confirmation.
 - [ ] Verify uploads on a physical phone inside signed-in user/admin folders — blocked by external unmanaged authentication and no physical device access.
 - [ ] Verify Trash and Duplicates tabs with a signed-in admin session — blocked by external unmanaged authentication.
