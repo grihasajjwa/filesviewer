@@ -63,7 +63,7 @@ import {
   sortProfiles,
   totalDuplicateWaste,
 } from "@/lib/adminUtils";
-import { resizeImageBlob, resizePdfBlob, bytesToKb } from "@/lib/resizeDownload";
+import { clampTargetKb, resizeImageBlob, resizePdfBlob, bytesToKb } from "@/lib/resizeDownload";
 import { getFileExtension } from "@/lib/fileUtils";
 import { toast } from "sonner";
 import { useConfirmDelete } from "@/components/ConfirmDeleteDialog";
@@ -142,6 +142,7 @@ const Admin = () => {
   const [fileSortDirection, setFileSortDirection] = useState<"asc" | "desc">("desc");
   const [compressingFileIds, setCompressingFileIds] = useState<Set<string>>(() => new Set());
   const [compressionMessages, setCompressionMessages] = useState<Map<string, string>>(() => new Map());
+  const [compressionTargets, setCompressionTargets] = useState<Record<string, string>>({});
   const [pendingCompression, setPendingCompression] = useState<AdminFileRow | null>(null);
   const [previewFile, setPreviewFile] = useState<AdminFileRow | null>(null);
   const [createUserForm, setCreateUserForm] = useState({
@@ -289,7 +290,17 @@ const Admin = () => {
     setCompressionMessages((current) => new Map(current).set(fileId, message));
   };
 
-  const compressAndReplace = async (row: AdminFileRow) => {
+  const defaultCompressionTargetKb = (sizeBytes: number) =>
+    Math.max(1, Math.floor(bytesToKb(sizeBytes) * 0.85));
+
+  const compressionTargetKbFor = (row: AdminFileRow) => {
+    const entered = Number(compressionTargets[row.id]);
+    return Number.isFinite(entered) && entered > 0
+      ? clampTargetKb(entered)
+      : defaultCompressionTargetKb(row.size);
+  };
+
+  const compressAndReplace = async (row: AdminFileRow, requestedTargetKb: number) => {
     if (compressingFileIds.has(row.id)) return;
     setCompressingFileIds((current) => new Set(current).add(row.id));
     updateCompressionMessage(row.id, "Loading original file…");
@@ -318,12 +329,15 @@ const Admin = () => {
         .download(metadata.file_path);
       if (downloadError || !original) throw downloadError ?? new Error("Could not load the original file.");
 
-      const targetKb = Math.max(1, Math.floor(bytesToKb(original.size) * 0.85));
+      const targetKb = clampTargetKb(requestedTargetKb);
       updateCompressionMessage(row.id, "Compressing file…");
       const onProgress = (message: string) => updateCompressionMessage(row.id, message);
       const compressed = isPdf
         ? await resizePdfBlob(new Uint8Array(await original.arrayBuffer()), targetKb, onProgress)
         : await resizeImageBlob(original, targetKb, onProgress);
+      if (compressed.size > targetKb * 1024) {
+        throw new Error(`Could not reduce this file to ${targetKb} KB. The original was kept.`);
+      }
       if (!canReplaceWithCompressedSize(original.size, compressed.size)) {
         throw new Error("This file cannot be made smaller without reducing quality further.");
       }
@@ -862,6 +876,28 @@ const Admin = () => {
                         )}
                       </div>
                     </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <label htmlFor={`compression-target-${row.id}`} className="hidden text-xs text-muted-foreground xl:inline">
+                        Target
+                      </label>
+                      <Input
+                        id={`compression-target-${row.id}`}
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        step={1}
+                        disabled={!eligible || compressingFileIds.has(row.id)}
+                        value={compressionTargets[row.id] ?? String(defaultCompressionTargetKb(row.size))}
+                        onChange={(event) => setCompressionTargets((current) => ({
+                          ...current,
+                          [row.id]: event.target.value,
+                        }))}
+                        aria-label={`Target compressed size in KB for ${row.name}`}
+                        title="Maximum replacement size in KB"
+                        className="h-9 w-20 text-xs"
+                      />
+                      <span className="text-xs text-muted-foreground">KB</span>
+                    </div>
                     <Button
                       variant="ghost"
                       size="icon"
@@ -1103,6 +1139,7 @@ const Admin = () => {
               {pendingCompression && (
                 <>
                   <span className="font-medium text-foreground">{pendingCompression.name}</span> will be compressed using the existing best-quality settings, then replaced with the smaller copy. The current copy stays available unless the replacement succeeds.
+                  {" "}The replacement must be at or below {compressionTargetKbFor(pendingCompression)} KB.
                 </>
               )}
             </AlertDialogDescription>
@@ -1119,7 +1156,7 @@ const Admin = () => {
                 event.preventDefault();
                 const row = pendingCompression;
                 setPendingCompression(null);
-                if (row) void compressAndReplace(row);
+                if (row) void compressAndReplace(row, compressionTargetKbFor(row));
               }}
             >
               {pendingCompression !== null && compressingFileIds.has(pendingCompression.id)
