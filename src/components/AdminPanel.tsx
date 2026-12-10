@@ -1,4 +1,4 @@
-import { useState, useId, useRef } from "react";
+import { useState, useId, useRef, type InputHTMLAttributes } from "react";
 import { Upload, Link2, Plus, FolderOpen, FileText, Image, Globe, Youtube, Facebook, HardDrive, Cloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,17 @@ interface AdminPanelProps {
   targetUserId?: string;
   onFileUpload: (files: FileItem[]) => void;
 }
+
+type DirectoryInputAttributes = InputHTMLAttributes<HTMLInputElement> & {
+  webkitdirectory?: string;
+  directory?: string;
+};
+
+const folderPickerProps: DirectoryInputAttributes = {
+  webkitdirectory: "",
+  directory: "",
+  multiple: true,
+};
 
 export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
   const [driveFileLink, setDriveFileLink] = useState("");
@@ -41,7 +52,6 @@ export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const pickerId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
   const [uploadStatus, setUploadStatus] = useState("");
   const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024;
 
@@ -61,6 +71,10 @@ export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const input = event.target;
     const files = input.files ? Array.from(input.files) : [];
+    // Clear only after taking a copy of FileList. Clearing during `onClick`
+    // can cancel or race the native Android/iOS picker, leaving the upload
+    // panel with no selected files.
+    input.value = "";
     if (files.length === 0) return;
     setSelectedFiles(files);
   };
@@ -143,7 +157,6 @@ export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
       onFileUpload(newFiles);
       setSelectedFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      if (cameraInputRef.current) cameraInputRef.current.value = "";
       
       toast({
         title: "Upload Successful",
@@ -894,19 +907,6 @@ export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                onClick={(event) => { event.currentTarget.value = ""; }}
-                onChange={handleFileSelect}
-                className="h-auto min-h-11 w-full min-w-0 cursor-pointer py-2 text-base file:mr-3 file:cursor-pointer file:rounded-md file:bg-secondary file:px-3 file:py-1 file:text-secondary-foreground"
-                disabled={isUploading}
-              />
-              <Label htmlFor={`${pickerId}-camera`}>Take Photo (Camera)</Label>
-              <Input
-                id={`${pickerId}-camera`}
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onClick={(event) => { event.currentTarget.value = ""; }}
                 onChange={handleFileSelect}
                 className="h-auto min-h-11 w-full min-w-0 cursor-pointer py-2 text-base file:mr-3 file:cursor-pointer file:rounded-md file:bg-secondary file:px-3 file:py-1 file:text-secondary-foreground"
                 disabled={isUploading}
@@ -962,7 +962,7 @@ export const AdminPanel = ({ onFileUpload, targetUserId }: AdminPanelProps) => {
               <Input
                 id={`${pickerId}-folder`}
                 type="file"
-                {...({ webkitdirectory: "", directory: "", multiple: true } as any)}
+                {...folderPickerProps}
                 onChange={handleFolderUpload}
                 className="h-auto min-h-11 w-full min-w-0 cursor-pointer py-2 text-base file:mr-3 file:cursor-pointer file:rounded-md file:bg-secondary file:px-3 file:py-1 file:text-secondary-foreground"
                 disabled={isFolderUploading}
