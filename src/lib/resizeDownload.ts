@@ -4,9 +4,16 @@ import { saveAs } from "file-saver";
 export const clampTargetKb = (kb: number): number =>
   Math.min(1024 * 1024, Math.max(1, Math.round(kb)));
 
-/** Bytes → whole KB (at least 1). */
+/**
+ * Bytes → whole KB (at least 1), rounded upward.
+ *
+ * A rounded-down display can claim a 242.4 KB original is 242 KB, then make
+ * the default target smaller than the original by surprise. Ceiling keeps the
+ * displayed value and the byte limit honest: a shown N KB file is never more
+ * than N × 1024 bytes.
+ */
 export const bytesToKb = (bytes: number): number =>
-  Math.max(1, Math.round(bytes / 1024));
+  Math.max(1, Math.ceil(bytes / 1024));
 
 /** "report.pdf" + 500 => "report-resized-500kb.pdf". */
 export const withSizeSuffix = (filename: string, kb: number): string => {
@@ -29,7 +36,10 @@ export const PDF_READABLE_SCALE = 1.33;
 export const PDF_QUALITY_HIGH = 0.85;
 export const PDF_QUALITY_FLOOR = 0.4;
 export const PDF_MIN_SCALE = 0.5;
-export const PDF_MAX_RENDER_PASSES = 3;
+// PDFs are measured after the whole document has been re-encoded, so a few
+// extra feedback passes are needed for mixed page sizes and scans. Each pass
+// still keeps the best result that is within the requested byte limit.
+export const PDF_MAX_RENDER_PASSES = 6;
 
 export type ResizeProgress = (message: string) => void;
 
@@ -182,8 +192,12 @@ export const resizeImageBlob = async (
   let scale = 1;
 
   try {
-    for (let round = 0; round < 4; round++) {
-      onProgress?.(`Optimizing image · pass ${round + 1} of 4`);
+    // A four-pass 70% scale reduction bottoms out around 24% of the original
+    // dimensions, which is not enough for some high-detail photos. Continue
+    // down to the documented minimum scale before reporting that the requested
+    // byte limit cannot be met.
+    for (let round = 0; scale >= MIN_SCALE; round++) {
+      onProgress?.(`Optimizing image · pass ${round + 1}`);
       await yieldToBrowser();
       if (isPngSource) {
         const canvas = drawScaled(bitmap, scale, false);
@@ -212,15 +226,16 @@ export const resizeImageBlob = async (
       }
       if (fit) break;
       scale *= 0.7;
-      if (scale < 0.05) break;
     }
   } finally {
     bitmap.close();
   }
 
-  const sizes = candidates.map((candidate) => candidate.size / 1024);
-  const best = candidates[pickBestSizeIndex(sizes, target)];
+  const best = candidates[pickBestByteSizeIndex(candidates.map((candidate) => candidate.size), target)];
   if (!best) throw new Error("Could not resize the image.");
+  if (best.size > target * 1024) {
+    throw new Error(`Could not reduce this image to ${target} KB. Try a larger target.`);
+  }
   return best.blob;
 };
 
