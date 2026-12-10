@@ -146,6 +146,7 @@ const Admin = () => {
   const [previewFile, setPreviewFile] = useState<AdminFileRow | null>(null);
   const [createUserForm, setCreateUserForm] = useState({
     email: "",
+    username: "",
     password: "",
     displayName: "",
   });
@@ -462,11 +463,12 @@ const Admin = () => {
     event.preventDefault();
 
     const email = createUserForm.email.trim();
+    const username = createUserForm.username.trim();
     const password = createUserForm.password;
     const displayName = createUserForm.displayName.trim();
 
-    if (!email || !password) {
-      toast.error("Email and password are required.");
+    if (!email || !username || !password) {
+      toast.error("Email, username, and password are required.");
       return;
     }
 
@@ -476,6 +478,7 @@ const Admin = () => {
       const { data, error } = await supabase.functions.invoke("create-user", {
         body: {
           email,
+          username,
           password,
           display_name: displayName || undefined,
         },
@@ -485,7 +488,7 @@ const Admin = () => {
 
       const createdUser = data?.user;
       toast.success(createdUser?.email ? `Created user ${createdUser.email}` : "User created");
-      setCreateUserForm({ email: "", password: "", displayName: "" });
+      setCreateUserForm({ email: "", username: "", password: "", displayName: "" });
       await load();
     } catch (error) {
       // Edge Functions return their useful validation/admin error in the
@@ -675,10 +678,10 @@ const Admin = () => {
                 <h2 className="text-sm font-semibold text-foreground">Create new user</h2>
               </div>
               <p className="text-xs text-muted-foreground">
-                This creates an account immediately without requiring email verification.
+                Create an account with an email and unique username. It is ready to use immediately, without email verification.
               </p>
 
-              <form onSubmit={handleCreateUser} className="grid gap-3 md:grid-cols-[1.3fr_1fr_1fr_auto]">
+              <form onSubmit={handleCreateUser} className="grid gap-3 md:grid-cols-[1.3fr_1fr_1fr_1fr_auto]">
                 <Input
                   type="email"
                   value={createUserForm.email}
@@ -687,6 +690,22 @@ const Admin = () => {
                   }
                   placeholder="Email"
                   aria-label="New user email"
+                  required
+                />
+                <Input
+                  type="text"
+                  value={createUserForm.username}
+                  onChange={(event) =>
+                    setCreateUserForm((current) => ({ ...current, username: event.target.value }))
+                  }
+                  placeholder="Username"
+                  aria-label="New user username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  minLength={3}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}"
+                  required
                 />
                 <Input
                   type="text"
@@ -705,6 +724,8 @@ const Admin = () => {
                   }
                   placeholder="Password"
                   aria-label="New user password"
+                  minLength={6}
+                  required
                 />
                 <Button type="submit" disabled={creatingUser}>
                   {creatingUser ? "Creating..." : "Create user"}
