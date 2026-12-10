@@ -93,6 +93,7 @@ export const ResizeDownload = ({ file, kind }: ResizeDownloadProps) => {
         type="number"
         inputMode="numeric"
         min={1}
+        step={1}
         value={kb}
         onChange={(e) => {
           setKb(e.target.value);
