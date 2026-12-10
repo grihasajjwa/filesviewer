@@ -47,11 +47,12 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const email = String(body.email ?? "").trim();
+    const username = String(body.username ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
     const displayName = String(body.display_name ?? "").trim();
 
-    if (!email || !password) {
-      return new Response(JSON.stringify({ error: "Email and password are required" }), {
+    if (!email || !username || !password) {
+      return new Response(JSON.stringify({ error: "Email, username, and password are required" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -60,6 +61,28 @@ Deno.serve(async (req) => {
     if (password.length < 6) {
       return new Response(JSON.stringify({ error: "Password must be at least 6 characters" }), {
         status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)) {
+      return new Response(JSON.stringify({
+        error: "Username must be 3–32 characters and use only letters, numbers, dots, hyphens, or underscores.",
+      }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { data: existingUsername, error: usernameLookupError } = await requester
+      .from("profiles")
+      .select("id")
+      .ilike("username", username)
+      .limit(1);
+    if (usernameLookupError) throw usernameLookupError;
+    if (existingUsername?.length) {
+      return new Response(JSON.stringify({ error: "That username is already in use" }), {
+        status: 409,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -76,8 +99,8 @@ Deno.serve(async (req) => {
       password,
       email_confirm: true,
       user_metadata: {
-        display_name: displayName || email.split("@")[0],
-        username: email.split("@")[0],
+        display_name: displayName || username,
+        username,
       },
     });
 
