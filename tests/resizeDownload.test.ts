@@ -42,6 +42,10 @@ describe("bytesToKb", () => {
     expect(bytesToKb(100)).toBe(1);
     expect(bytesToKb(0)).toBe(1);
   });
+
+  test("rounds partial KB values upward so the displayed limit is not understated", () => {
+    expect(bytesToKb(242 * 1024 + 1)).toBe(243);
+  });
 });
 
 describe("pickBestSizeIndex", () => {
