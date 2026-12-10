@@ -31,7 +31,7 @@ export const useUserRole = () => {
         .eq("user_id", uid);
 
       if (!active || currentRequest !== requestId) return;
-      if ((error || data.length === 0) && retryAfterRefresh) {
+      if ((error || !data?.length) && retryAfterRefresh) {
         const { data: refreshed } = await supabase.auth.refreshSession();
         if (refreshed.session?.user) {
           await resolve(refreshed.session.user.id, false);
