@@ -346,7 +346,7 @@ const rasterizePdfToTarget = async (
       scale *= 1.15;
     }
 
-    let quality = estimateQualityForTarget(estimateKb(scale, PDF_QUALITY_HIGH), targetKb);
+    const quality = estimateQualityForTarget(estimateKb(scale, PDF_QUALITY_HIGH), targetKb);
     const candidates: { size: number; blob: Blob }[] = [];
     let settings = { scale, quality };
     for (let i = 0; i < PDF_MAX_RENDER_PASSES; i++) {
